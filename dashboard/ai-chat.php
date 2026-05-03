@@ -335,388 +335,296 @@ $userId = $_SESSION['user_id'] ?? null;
 </div>
 
 <script>
-    // Sofia AI Chat System with File Upload + KCSE Tutor Mode
+// =========================
+// 🌍 CONFIG
+// =========================
+let conversationHistory = [];
+let allChats = [];
+let currentChatId = Date.now().toString();
+let userId = <?php echo json_encode($userId); ?>;
+let tutorMode = false;
 
-    let conversationHistory = [];
-    let allChats = [];
-    let currentChatId = Date.now().toString();
-    let userId = <?php echo json_encode($userId); ?>;
-    let tutorMode = false;
+const API_URL = "https://sofia-ai-backend.onrender.com";
 
-    const API_URL = "http://localhost:3000"; // change when deploying
+// =========================
+// 🎓 TUTOR MODE
+// =========================
+function toggleTutorMode() {
+    tutorMode = !tutorMode;
 
-    /* =========================
-       🎓 TUTOR MODE TOGGLE
-    ========================= */
-    function toggleTutorMode() {
-        tutorMode = !tutorMode;
-        const btn = document.getElementById("tutorBtn");
-        const status = document.getElementById("tutorStatus");
+    const btn = document.getElementById("tutorBtn");
+    const status = document.getElementById("tutorStatus");
 
-        if (tutorMode) {
-            btn.style.background = "#22c55e";
-            status.innerHTML = "🎓 Tutor Mode ACTIVE";
-            status.style.background = "#22c55e20";
-            showToast("🎓 KCSE Tutor Mode ON - I'll teach you step by step!");
-        } else {
-            btn.style.background = "";
-            status.innerHTML = "💬 Normal Mode";
-            status.style.background = "#f3f4f6";
-            showToast("Tutor Mode OFF - Regular assistance mode");
-        }
+    if (tutorMode) {
+        btn.style.background = "#22c55e";
+        status.innerHTML = "🎓 Tutor Mode ACTIVE";
+        status.style.background = "#22c55e20";
+        showToast("🎓 KCSE Tutor Mode ON");
+    } else {
+        btn.style.background = "";
+        status.innerHTML = "💬 Normal Mode";
+        status.style.background = "#f3f4f6";
+        showToast("Tutor Mode OFF");
+    }
+}
+
+// =========================
+// 📂 FILE UPLOAD (PDF/IMAGE)
+// =========================
+async function uploadFile() {
+    const fileInput = document.getElementById("fileInput");
+    const file = fileInput.files[0];
+
+    if (!file) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+        showToast("⚠️ File too large (max 10MB)");
+        return;
     }
 
-    /* =========================
-       📂 FILE UPLOAD LOGIC
-    ========================= */
-    async function uploadFile() {
-        const fileInput = document.getElementById("fileInput");
-        const file = fileInput.files[0];
+    const formData = new FormData();
+    formData.append("file", file);
 
-        if (!file) return;
+    showToast("Uploading... 📂");
 
-        // Validate file size (max 10MB)
-        if (file.size > 10 * 1024 * 1024) {
-            showToast("⚠️ File too large! Maximum 10MB");
-            return;
-        }
-
-        const formData = new FormData();
-        formData.append("file", file);
-
-        showToast(`Uploading ${file.name}... 📂`);
-
-        try {
-            const res = await fetch(`${API_URL}/upload-file`, {
-                method: "POST",
-                body: formData
-            });
-
-            const data = await res.json();
-
-            if (res.ok) {
-                if (file.type === "application/pdf") {
-                    showToast("✅ PDF processed! You can now ask questions from it.");
-                    // Add system message about PDF being loaded
-                    addFileLoadMessage(`📄 PDF "${file.name}" loaded. Ask me anything from this document!`);
-                } else if (file.type.startsWith("image/")) {
-                    showToast("🖼️ Image uploaded! (OCR coming soon)");
-                    addFileLoadMessage(`🖼️ Image "${file.name}" uploaded. I can see the image content!`);
-                } else {
-                    showToast("✅ File processed!");
-                }
-            } else {
-                showToast(`⚠️ Upload failed: ${data.error || "Unknown error"}`);
-            }
-
-        } catch (err) {
-            console.error(err);
-            showToast("⚠️ Server error - Make sure Node.js backend is running on port 3000");
-        }
-
-        // Clear file input
-        fileInput.value = "";
-    }
-
-    function addFileLoadMessage(message) {
-        addMessageToUI(message, false);
-        conversationHistory.push({ role: "assistant", content: message });
-    }
-
-    /* =========================
-       📥 LOAD CHATS
-    ========================= */
-    async function loadChats() {
-        try {
-            const response = await fetch('../backend/get_user_chats.php?user_id=' + userId);
-            const data = await response.json();
-
-            if (data.success && data.chats.length > 0) {
-                allChats = data.chats;
-                renderChatHistory();
-
-                if (allChats[0].messages?.length > 0) {
-                    conversationHistory = allChats[0].messages;
-                    currentChatId = allChats[0].id;
-                    renderMessages();
-                }
-            } else {
-                showWelcomeScreen();
-            }
-        } catch (error) {
-            console.error("Load chats error:", error);
-            showWelcomeScreen();
-        }
-    }
-
-    /* =========================
-       💾 DATABASE FUNCTIONS
-    ========================= */
-    async function saveMessageToDatabase(chatId, role, content) {
-        try {
-            await fetch('../backend/save_message.php', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ chat_id: chatId, role, content })
-            });
-        } catch (err) {
-            console.error("Save message error:", err);
-        }
-    }
-
-    async function saveChatSession(chatId, title) {
-        try {
-            await fetch('../backend/save_chat_session.php', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    chat_id: chatId,
-                    user_id: userId,
-                    title
-                })
-            });
-        } catch (err) {
-            console.error("Save session error:", err);
-        }
-    }
-
-    /* =========================
-       🧾 RENDERING
-    ========================= */
-    function renderChatHistory() {
-        const container = document.getElementById('chatHistory');
-
-        if (allChats.length === 0) {
-            container.innerHTML = '<p style="color:#9ca3af; text-align:center;">No chats yet</p>';
-            return;
-        }
-
-        container.innerHTML = allChats.map(chat => `
-            <div class="history-item ${chat.id === currentChatId ? 'active' : ''}"
-                 onclick="loadChat('${chat.id}')">
-                ${escapeHtml(chat.title.substring(0, 40))}
-            </div>
-        `).join('');
-    }
-
-    function renderMessages() {
-        const container = document.getElementById('messagesArea');
-        container.innerHTML = "";
-
-        if (conversationHistory.length === 0) {
-            showWelcomeScreen();
-            return;
-        }
-
-        conversationHistory.forEach(msg => {
-            addMessageToUI(msg.content, msg.role === 'user');
+    try {
+        const res = await fetch(`${API_URL}/upload-pdf`, {
+            method: "POST",
+            body: formData
         });
-    }
 
-    function addMessageToUI(content, isUser = false) {
-        const container = document.getElementById('messagesArea');
-        
-        // Remove welcome screen if it exists
-        const welcomeScreen = container.querySelector('.welcome-screen');
-        if (welcomeScreen) {
-            container.innerHTML = "";
-        }
+        const data = await res.json();
 
-        const div = document.createElement('div');
-        div.className = `message ${isUser ? 'user' : ''}`;
-
-        div.innerHTML = `
-            <div class="message-avatar">${isUser ? "👤" : "🤖"}</div>
-            <div class="message-content">${formatText(content)}</div>
-        `;
-
-        container.appendChild(div);
-        container.scrollTop = container.scrollHeight;
-    }
-
-    function updateLastAIMessage(text) {
-        const messages = document.querySelectorAll('.message-content');
-        const last = messages[messages.length - 1];
-
-        if (last && last.closest('.message') && !last.closest('.message').classList.contains('user')) {
-            last.innerHTML = formatText(text);
-        }
-    }
-
-    function formatText(text) {
-        return text
-            .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-            .replace(/\n/g, "<br>")
-            .replace(/✅/g, "<span style='color:#10b981;'>✅</span>")
-            .replace(/⚠️/g, "<span style='color:#f59e0b;'>⚠️</span>")
-            .replace(/🎓/g, "<span style='color:#22c55e;'>🎓</span>");
-    }
-
-    function showToast(message) {
-        // Remove existing toast
-        const existingToast = document.querySelector('.toast');
-        if (existingToast) existingToast.remove();
-
-        const toast = document.createElement('div');
-        toast.className = 'toast';
-        toast.innerHTML = message;
-        document.body.appendChild(toast);
-
-        setTimeout(() => {
-            toast.remove();
-        }, 3000);
-    }
-
-    /* =========================
-       🚀 SEND MESSAGE (STREAMING + TUTOR MODE)
-    ========================= */
-    async function sendMessage() {
-        const input = document.getElementById('messageInput');
-        const message = input.value.trim();
-        if (!message) return;
-
-        input.value = "";
-
-        addMessageToUI(message, true);
-        conversationHistory.push({ role: "user", content: message });
-
-        // Show loading indicator
-        const loadingDiv = document.createElement('div');
-        loadingDiv.className = 'message';
-        loadingDiv.innerHTML = `
-            <div class="message-avatar">🤖</div>
-            <div class="message-content">
-                <div class="typing-indicator">
-                    <span></span><span></span><span></span>
-                </div>
-            </div>
-        `;
-        document.getElementById('messagesArea').appendChild(loadingDiv);
-        document.getElementById('messagesArea').scrollTop = document.getElementById('messagesArea').scrollHeight;
-
-        try {
-            const response = await fetch(`${API_URL}/chat-stream`, {
-                method: "POST",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({
-                    message,
-                    history: conversationHistory.slice(0, -1), // Send history without the new user message? No, send full
-                    tutorMode: tutorMode
-                })
-            });
-
-            if (!response.ok) {
-                throw new Error("Server error: " + response.status);
+        if (res.ok) {
+            if (file.type === "application/pdf") {
+                addMessageToUI(`📄 PDF "${file.name}" uploaded successfully!`, false);
+            } else if (file.type.startsWith("image/")) {
+                addMessageToUI(`🖼️ Image "${file.name}" uploaded!`, false);
             }
 
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-
-            let aiText = "";
-            
-            // Remove loading indicator
-            loadingDiv.remove();
-            
-            // Add empty AI message
-            addMessageToUI("", false);
-            let lastMessageIndex = document.querySelectorAll('.message').length - 1;
-            let lastMessageContent = document.querySelectorAll('.message-content')[lastMessageIndex];
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                const chunk = decoder.decode(value);
-                aiText += chunk;
-                
-                if (lastMessageContent) {
-                    lastMessageContent.innerHTML = formatText(aiText);
-                    document.getElementById('messagesArea').scrollTop = document.getElementById('messagesArea').scrollHeight;
-                }
-            }
-
-            conversationHistory.push({ role: "assistant", content: aiText });
-
-            // Save to DB
-            await saveMessageToDatabase(currentChatId, "user", message);
-            await saveMessageToDatabase(currentChatId, "assistant", aiText);
-
-            const title = conversationHistory[0]?.content.substring(0, 30) || "New Chat";
-            await saveChatSession(currentChatId, title);
-            
-            // Refresh chat history
-            loadChats();
-
-        } catch (error) {
-            console.error(error);
-            loadingDiv.remove();
-            addMessageToUI("⚠️ Failed to connect to AI server. Please make sure the Node.js backend is running on port 3000.", false);
+            showToast("File processed successfully ✅");
+        } else {
+            showToast("Upload failed ❌");
         }
+
+    } catch (err) {
+        console.error(err);
+        showToast("Server error ❌");
     }
 
-    /* =========================
-       🔄 CHAT CONTROL
-    ========================= */
-    function startNewChat() {
-        currentChatId = Date.now().toString();
-        conversationHistory = [];
-        document.getElementById('messagesArea').innerHTML = "";
-        showWelcomeScreen();
-        
-        // Reset tutor mode to OFF for new chat
-        if (tutorMode) {
-            toggleTutorMode();
-        }
-    }
+    fileInput.value = "";
+}
 
-    function loadChat(chatId) {
-        const chat = allChats.find(c => c.id === chatId);
-        if (chat && chat.messages) {
-            currentChatId = chatId;
-            conversationHistory = chat.messages;
-            renderMessages();
+// =========================
+// 💬 LOAD CHATS
+// =========================
+async function loadChats() {
+    try {
+        const res = await fetch(`../backend/get_user_chats.php?user_id=${userId}`);
+        const data = await res.json();
+
+        if (data.success && data.chats.length > 0) {
+            allChats = data.chats;
             renderChatHistory();
+
+            conversationHistory = allChats[0].messages || [];
+            currentChatId = allChats[0].id;
+
+            renderMessages();
+        } else {
+            showWelcomeScreen();
         }
+    } catch (err) {
+        console.error(err);
+        showWelcomeScreen();
+    }
+}
+
+// =========================
+// 🧾 RENDER CHAT HISTORY
+// =========================
+function renderChatHistory() {
+    const container = document.getElementById("chatHistory");
+
+    if (allChats.length === 0) {
+        container.innerHTML = "<p style='text-align:center;color:#999'>No chats</p>";
+        return;
     }
 
-    function askQuestion(q) {
-        document.getElementById("messageInput").value = q;
-        sendMessage();
-    }
+    container.innerHTML = allChats.map(chat => `
+        <div class="history-item ${chat.id === currentChatId ? "active" : ""}"
+             onclick="loadChat('${chat.id}')">
+            ${escapeHtml(chat.title?.substring(0, 35) || "New Chat")}
+        </div>
+    `).join("");
+}
 
-    function goBack() {
-        window.location.href = 'dashboard.php';
-    }
+// =========================
+// 💬 RENDER MESSAGES
+// =========================
+function renderMessages() {
+    const container = document.getElementById("messagesArea");
+    container.innerHTML = "";
 
-    function showWelcomeScreen() {
-        const container = document.getElementById('messagesArea');
-        container.innerHTML = `
-            <div class="welcome-screen">
-                <div class="welcome-icon"><i class="fas fa-robot"></i></div>
-                <h2>Hello, ${<?php echo json_encode($firstName); ?>}! 👋</h2>
-                <p>${tutorMode ? '🎓 Tutor Mode Active! I will guide you step by step.' : 'Ask me anything about your studies! Upload PDFs or images for better context.'}</p>
-                <div class="suggestions">
-                    <div class="suggestion" onclick="askQuestion('Explain photosynthesis step by step')">🌿 Photosynthesis</div>
-                    <div class="suggestion" onclick="askQuestion('Solve: 2x + 5 = 15')">📐 Math Problem</div>
-                    <div class="suggestion" onclick="askQuestion('How to prepare for KCSE exams?')">📚 KCSE Tips</div>
-                    <div class="suggestion" onclick="askQuestion('Explain the water cycle')">💧 Water Cycle</div>
-                    <div class="suggestion" onclick="askQuestion('What is algebra?')">📖 Algebra</div>
-                    <div class="suggestion" onclick="askQuestion('Tips for improving English')">✏️ English Tips</div>
-                </div>
-            </div>
-        `;
-    }
+    conversationHistory.forEach(msg => {
+        addMessageToUI(msg.content, msg.role === "user");
+    });
+}
 
-    function escapeHtml(text) {
-        const div = document.createElement("div");
-        div.textContent = text;
-        return div.innerHTML;
-    }
+// =========================
+// ➕ ADD MESSAGE UI
+// =========================
+function addMessageToUI(content, isUser = false) {
+    const container = document.getElementById("messagesArea");
 
-    /* =========================
-       🟢 INIT
-    ========================= */
-    loadChats();
+    const div = document.createElement("div");
+    div.className = `message ${isUser ? "user" : ""}`;
+
+    div.innerHTML = `
+        <div class="message-avatar">${isUser ? "👤" : "🤖"}</div>
+        <div class="message-content">${formatText(content)}</div>
+    `;
+
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+}
+
+// =========================
+// ⚡ STREAM MESSAGE
+// =========================
+async function sendMessage() {
+    const input = document.getElementById("messageInput");
+    const message = input.value.trim();
+    if (!message) return;
+
+    input.value = "";
+
+    addMessageToUI(message, true);
+    conversationHistory.push({ role: "user", content: message });
+
+    const loading = document.createElement("div");
+    loading.className = "message";
+    loading.innerHTML = `
+        <div class="message-avatar">🤖</div>
+        <div class="message-content">Thinking...</div>
+    `;
+    document.getElementById("messagesArea").appendChild(loading);
+
+    try {
+        const res = await fetch(`${API_URL}/chat-stream`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                message,
+                history: conversationHistory,
+                tutorMode
+            })
+        });
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+
+        let aiText = "";
+
+        loading.remove();
+        addMessageToUI("", false);
+
+        const last = () => {
+            const msgs = document.querySelectorAll(".message-content");
+            return msgs[msgs.length - 1];
+        };
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            aiText += decoder.decode(value);
+
+            const el = last();
+            if (el) el.innerHTML = formatText(aiText);
+        }
+
+        conversationHistory.push({ role: "assistant", content: aiText });
+
+    } catch (err) {
+        console.error(err);
+        loading.remove();
+        addMessageToUI("⚠️ AI server not reachable", false);
+    }
+}
+
+// =========================
+// 🎨 FORMAT TEXT
+// =========================
+function formatText(text) {
+    return text
+        .replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")
+        .replace(/\n/g, "<br>");
+}
+
+// =========================
+// 🆕 NEW CHAT
+// =========================
+function startNewChat() {
+    currentChatId = Date.now().toString();
+    conversationHistory = [];
+    showWelcomeScreen();
+}
+
+// =========================
+// 📌 LOAD CHAT
+// =========================
+function loadChat(id) {
+    const chat = allChats.find(c => c.id == id);
+    if (!chat) return;
+
+    currentChatId = id;
+    conversationHistory = chat.messages || [];
+    renderMessages();
+}
+
+// =========================
+// 🏠 WELCOME SCREEN
+// =========================
+function showWelcomeScreen() {
+    document.getElementById("messagesArea").innerHTML = `
+        <div class="welcome-screen">
+            <h2>👋 Welcome to Sofia AI</h2>
+            <p>${tutorMode ? "🎓 Tutor Mode Active" : "Ask anything or upload notes"}</p>
+        </div>
+    `;
+}
+
+// =========================
+// 🔔 TOAST
+// =========================
+function showToast(msg) {
+    const t = document.createElement("div");
+    t.className = "toast";
+    t.innerText = msg;
+    document.body.appendChild(t);
+
+    setTimeout(() => t.remove(), 3000);
+}
+
+// =========================
+// 🔐 ESCAPE
+// =========================
+function escapeHtml(text) {
+    return text.replace(/[&<>"']/g, m => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    }[m]));
+}
+
+// =========================
+// 🚀 INIT
+// =========================
+loadChats();
+
 </script>
 </body>
 </html>
